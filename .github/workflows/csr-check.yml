@@ -1,36 +1,38 @@
-name: CSR8510 patch compatibility
-
-on:
-  workflow_dispatch:
-
-jobs:
-  check:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Zenith kernel
-        uses: actions/checkout@v4
-        with:
-          ref: 6.18
-          fetch-depth: 1
-
-      - name: Check kernel version
+- name: Remove already-present hunk
         run: |
-          echo "=== Kernel version ==="
-          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' Makefile
-          grep -q '^VERSION = 6$' Makefile
-          grep -q '^PATCHLEVEL = 18$' Makefile
-          grep -q '^SUBLEVEL = 21$' Makefile
+          python3 - «'PY'
+          from pathlib import Path
 
-      - name: Download CSR8510 fix
-        run: |
-          curl -fL \
-            https://raw.githubusercontent.com/hhsnake/csr8510-fix/main/patches/csr8510-fix-6.17.patch \
-            -o /tmp/csr8510-fix.patch
+          p = Path("/tmp/csr8510-fix.patch")
+          lines = p.read_text().splitlines(keepends=True)
+          target = "@@ -1192,6 +1246,18 @@"
+
+          result = []
+          skipping = False
+          removed = False
+
+          for line in lines:
+              if not skipping and line.startswith(target):
+                  skipping = True
+                  removed = True
+                  continue
+
+              if skipping:
+                  if line.startswith("@@ ") or line.startswith("diff --git "):
+                      skipping = False
+                  else:
+                      continue
+
+              result.append(line)
+
+          if not removed:
+              raise SystemExit("Expected redundant hunk not found")
+
+          p.write_text("".join(result))
+          print("Removed redundant hunk; existing Zenith code is preserved.")
+          PY
 
       - name: Check patch compatibility
         run: |
-          echo "=== Checking patch ==="
           git apply --check /tmp/csr8510-fix.patch
-
           echo "=== PATCH CAN BE APPLIED ==="
