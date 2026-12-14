@@ -40,19 +40,15 @@ jobs:
 
           test -f drivers/bluetooth/btusb.c.rej
 
-          sed -i '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/ {
-            /^[[:space:]]*hci_free_dev(hdev);$/i\
-              if (test_and_clear_bit(BTUSB_RESET, \&data->flags))\
-                  usb_autopm_put_interface_no_suspend(data->intf);\
-          }' drivers/bluetooth/btusb.c
+          perl -0pi -e 's/(static void btusb_disconnect\(struct usb_interface \*intf\).*?)(\n[ \t]*hci_free_dev\(hdev\);)/$1\n\tif (test_and_clear_bit(BTUSB_RESET, \&data->flags))\n\t\tusb_autopm_put_interface_no_suspend(data->intf);$2/s or die "Could not insert disconnect cleanup\n"' drivers/bluetooth/btusb.c
 
-          echo "=== VERIFY MANUAL PORT ==="
-          grep -n -B 2 -A 3 'usb_autopm_put_interface_no_suspend(data->intf)' drivers/bluetooth/btusb.c
+          echo "=== VERIFY INSERTION ==="
+          sed -n '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/p' drivers/bluetooth/btusb.c | grep -B 2 -A 2 'usb_autopm_put_interface_no_suspend'
 
-          test "$(grep -c 'usb_autopm_put_interface_no_suspend(data->intf)' drivers/bluetooth/btusb.c)" -eq 1
+          test "$(sed -n '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/p' drivers/bluetooth/btusb.c | grep -c 'usb_autopm_put_interface_no_suspend(data->intf)')" -eq 1
 
           rm drivers/bluetooth/btusb.c.rej
 
-          echo "=== CHECK PATCH FORMATTING ==="
+          echo "=== CHECK PATCH ==="
           git diff --check
           git diff --stat
