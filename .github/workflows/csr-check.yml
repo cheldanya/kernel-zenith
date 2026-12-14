@@ -123,7 +123,7 @@ jobs:
 
       - name: Verify module kernel release
         run: |
-          KREL=$(make O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ kernelrelease)
+          KREL=$(make -s O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ kernelrelease)
           echo "Kernel release: $KREL"
           test "$KREL" = "6.18.21-zenith+"
 
