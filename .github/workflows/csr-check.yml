@@ -66,6 +66,53 @@ jobs:
           rm drivers/bluetooth/btusb.c.rej
           git diff --check
 
+      - name: Skip forced CSR suspend for revision 0x8891 (diagnostic)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("drivers/bluetooth/btusb.c")
+          source = path.read_text()
+
+          start_marker = '\t\tbtusb_log_csr_pm_state(hdev, data, "before allow", 0);\n'
+          end_marker = (
+              '\t\tif (enable_autosuspend)\n'
+              '\t\t\tusb_enable_autosuspend(data->udev);\n'
+          )
+
+          if source.count(start_marker) != 1:
+              raise SystemExit("ERROR: CSR PM block start not found exactly once")
+          start = source.index(start_marker)
+          end = source.find(end_marker, start)
+          if end < 0:
+              raise SystemExit("ERROR: CSR PM block end not found")
+          end += len(end_marker)
+
+          block = source[start:end]
+          indented = ''.join(
+              ('\t' + line) if line.strip() else line
+              for line in block.splitlines(keepends=True)
+          )
+
+          replacement = (
+              '\t\tif (le16_to_cpu(data->udev->descriptor.bcdDevice) == 0x8891) {\n'
+              '\t\t\tbt_dev_warn(hdev, "CSR: skipping forced suspend for bcdDevice 0x8891 (diagnostic test)");\n'
+              '\t\t} else {\n'
+              + indented +
+              '\t\t}\n'
+          )
+
+          path.write_text(source[:start] + replacement + source[end:])
+          print("OK: forced suspend skipped only for bcdDevice 0x8891")
+
+          check = path.read_text()
+          if check.count("CSR: skipping forced suspend for bcdDevice 0x8891") != 1:
+              raise SystemExit("ERROR: diagnostic change verification failed")
+          PY
+
+          git diff --check
+          grep -n -A3 -B2 "skipping forced suspend" drivers/bluetooth/btusb.c
+
       - name: Cache Android Clang
         uses: actions/cache@v4
         with:
@@ -89,7 +136,7 @@ jobs:
             echo "Clang restored from cache"
           fi
 
-          echo "$RUNNER_TEMP/clang-r584948b/bin" » "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/clang-r584948b/bin" >> "$GITHUB_PATH"
 
           "$RUNNER_TEMP/clang-r584948b/bin/clang" --version | tee /tmp/clang-version.txt
           grep -q 'based on r584948b' /tmp/clang-version.txt
@@ -147,7 +194,7 @@ jobs:
       - name: Upload compiled module
         uses: actions/upload-artifact@v4
         with:
-          name: btusb-6.18.21-zenith
+          name: btusb-6.18.21-zenith-csr-no-force-suspend
           path: artifact/btusb.ko
           if-no-files-found: error
           retention-days: 7
@@ -160,7 +207,7 @@ jobs:
       - name: Download compiled module
         uses: actions/download-artifact@v4
         with:
-          name: btusb-6.18.21-zenith
+          name: btusb-6.18.21-zenith-csr-no-force-suspend
           path: artifact
 
       - name: Verify btusb module
