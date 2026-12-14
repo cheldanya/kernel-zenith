@@ -1,20 +1,35 @@
-name: CSR8510 patch compatibility
+name: Build CSR8510 Bluetooth module
 
-'on':
+on:
   workflow_dispatch:
+  push:
+    branches:
+      - 6.18
+    paths:
+      - '.github/workflows/csr-check.yml'
+      - 'zenith.config.txt'
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout Zenith kernel
+      - name: Checkout kernel
         uses: actions/checkout@v4
         with:
           ref: 6.18
           fetch-depth: 1
 
-      - name: Check kernel version
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential flex \
+            libelf-dev libssl-dev dwarves \
+            python3 rsync perl kmod
+
+      - name: Verify kernel source version
         run: |
           grep -q '^VERSION = 6$' Makefile
           grep -q '^PATCHLEVEL = 18$' Makefile
@@ -23,18 +38,16 @@ jobs:
 
       - name: Download CSR8510 fix
         run: |
-          curl -fL \
+          curl -fL --retry 3 \
             https://raw.githubusercontent.com/hhsnake/csr8510-fix/main/patches/csr8510-fix-6.17.patch \
             -o /tmp/csr8510-fix.patch
 
-      - name: Remove existing code hunk
-        run: |
           sed -i '/^@@ -1192,6 +1246,18 @@$/,/^@@ /{
             /^@@ -1192,6 +1246,18 @@$/d
             /^@@ /!d
           }' /tmp/csr8510-fix.patch
 
-      - name: Apply patch and port disconnect cleanup
+      - name: Apply CSR8510 fix
         run: |
           git apply --reject --whitespace=nowarn /tmp/csr8510-fix.patch || true
 
@@ -42,13 +55,86 @@ jobs:
 
           perl -0pi -e 's/(static void btusb_disconnect\(struct usb_interface \*intf\).*?)(\n[ \t]*hci_free_dev\(hdev\);)/$1\n\tif (test_and_clear_bit(BTUSB_RESET, \&data->flags))\n\t\tusb_autopm_put_interface_no_suspend(data->intf);$2/s or die "Could not insert disconnect cleanup\n"' drivers/bluetooth/btusb.c
 
-          echo "=== VERIFY INSERTION ==="
           sed -n '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/p' drivers/bluetooth/btusb.c | grep -B 2 -A 2 'usb_autopm_put_interface_no_suspend'
 
           test "$(sed -n '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/p' drivers/bluetooth/btusb.c | grep -c 'usb_autopm_put_interface_no_suspend(data->intf)')" -eq 1
 
           rm drivers/bluetooth/btusb.c.rej
 
-          echo "=== CHECK PATCH ==="
           git diff --check
           git diff --stat
+
+      - name: Download Android Clang r584948b
+        run: |
+          curl -fL --retry 3 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-r584948b.tar.gz" \
+            -o /tmp/clang-r584948b.tar.gz
+
+          mkdir -p "$RUNNER_TEMP/clang-r584948b"
+          tar -xzf /tmp/clang-r584948b.tar.gz \
+            -C "$RUNNER_TEMP/clang-r584948b"
+
+          echo "$RUNNER_TEMP/clang-r584948b/bin" » "$GITHUB_PATH"
+
+          "$RUNNER_TEMP/clang-r584948b/bin/clang" --version | tee /tmp/clang-version.txt
+
+          grep -q 'based on r584948b' /tmp/clang-version.txt
+          grep -q 'clang version 22.0.1' /tmp/clang-version.txt
+
+      - name: Configure using the actual kernel config
+        run: |
+          test -f zenith.config.txt
+
+          mkdir -p out
+          cp zenith.config.txt out/.config
+
+          make O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ olddefconfig
+
+          echo "=== CHECK CONFIG ==="
+          grep -E '^(CONFIG_MODULES|CONFIG_BT|CONFIG_BT_HCIBTUSB|CONFIG_BT_HCIBTUSB_AUTOSUSPEND|CONFIG_BT_HCIBTUSB_POLL_SYNC|CONFIG_LTO_CLANG|CONFIG_LTO_CLANG_FULL)=' out/.config
+
+          grep -qx 'CONFIG_MODULES=y' out/.config
+          grep -qx 'CONFIG_BT=m' out/.config
+          grep -qx 'CONFIG_BT_HCIBTUSB=m' out/.config
+          grep -qx 'CONFIG_BT_HCIBTUSB_AUTOSUSPEND=y' out/.config
+          grep -qx 'CONFIG_BT_HCIBTUSB_POLL_SYNC=y' out/.config
+          grep -qx 'CONFIG_LTO_CLANG_FULL=y' out/.config
+
+      - name: Verify module kernel release
+        run: |
+          KREL=$(make O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ kernelrelease)
+          echo "Kernel release: $KREL"
+          test "$KREL" = "6.18.21-zenith+"
+
+      - name: Prepare kernel headers
+        run: |
+          make O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ modules_prepare
+
+      - name: Build Bluetooth modules
+        run: |
+          make O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ \
+            -j2 M=drivers/bluetooth \
+            KBUILD_MODPOST_WARN=1 modules
+
+      - name: Verify btusb module
+        run: |
+          test -s out/drivers/bluetooth/btusb.ko
+
+          echo "=== MODULE ==="
+          ls -lh out/drivers/bluetooth/btusb.ko
+
+          echo "=== VERMAGIC ==="
+          modinfo -F vermagic out/drivers/bluetooth/btusb.ko
+
+          echo "=== DEPENDENCIES ==="
+          modinfo -F depends out/drivers/bluetooth/btusb.ko
+
+          modinfo -F vermagic out/drivers/bluetooth/btusb.ko | grep -q '^6.18.21-zenith+ '
+
+      - name: Upload btusb.ko
+        uses: actions/upload-artifact@v4
+        with:
+          name: btusb-6.18.21-zenith
+          path: out/drivers/bluetooth/btusb.ko
+          if-no-files-found: error
+          retention-days: 7
