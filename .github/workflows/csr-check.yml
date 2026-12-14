@@ -27,7 +27,8 @@ jobs:
           sudo apt-get install -y \
             bc bison build-essential flex \
             libelf-dev libssl-dev dwarves \
-            python3 rsync perl kmod
+            python3 rsync perl kmod \
+            lld llvm
 
       - name: Verify kernel source version
         run: |
