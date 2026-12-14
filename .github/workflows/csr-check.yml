@@ -37,17 +37,10 @@ jobs:
           grep -q '^VERSION = 6$' Makefile
           grep -q '^PATCHLEVEL = 18$' Makefile
           grep -q '^SUBLEVEL = 21$' Makefile
-          echo "Kernel version 6.18.21 confirmed"
 
       - name: Verify KernelSU
         run: |
-          if [ ! -f drivers/kernelsu/Kconfig ]; then
-            echo "KernelSU Kconfig is missing"
-            echo "=== GITMODULES ==="
-            cat .gitmodules 2>/dev/null || true
-            exit 1
-          fi
-          echo "KernelSU source found"
+          test -f drivers/kernelsu/Kconfig
 
       - name: Download CSR8510 fix
         run: |
@@ -68,19 +61,18 @@ jobs:
 
           perl -0pi -e 's/(static void btusb_disconnect\(struct usb_interface \*intf\).*?)(\n[ \t]*hci_free_dev\(hdev\);)/$1\n\tif (test_and_clear_bit(BTUSB_RESET, \&data->flags))\n\t\tusb_autopm_put_interface_no_suspend(data->intf);$2/s or die "Could not insert disconnect cleanup\n"' drivers/bluetooth/btusb.c
 
-          sed -n '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/p' drivers/bluetooth/btusb.c | grep -B 2 -A 2 'usb_autopm_put_interface_no_suspend'
-
           test "$(sed -n '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/p' drivers/bluetooth/btusb.c | grep -c 'usb_autopm_put_interface_no_suspend(data->intf)')" -eq 1
 
           rm drivers/bluetooth/btusb.c.rej
           git diff --check
-          git diff --stat
 
       - name: Cache Android Clang
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/clang-r584948b
           key: android-clang-r584948b-v1
+          restore-keys: |
+            android-clang-r584948b-
 
       - name: Download Android Clang r584948b
         run: |
@@ -103,16 +95,13 @@ jobs:
           grep -q 'based on r584948b' /tmp/clang-version.txt
           grep -q 'clang version 22.0.1' /tmp/clang-version.txt
 
-      - name: Configure using the actual kernel config
+      - name: Configure kernel
         run: |
           test -f zenith.config.txt
           mkdir -p out
           cp zenith.config.txt out/.config
 
           make O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ olddefconfig
-
-          echo "=== CHECK CONFIG ==="
-          grep -E '^(CONFIG_MODULES|CONFIG_BT|CONFIG_BT_HCIBTUSB|CONFIG_BT_HCIBTUSB_AUTOSUSPEND|CONFIG_BT_HCIBTUSB_POLL_SYNC|CONFIG_LTO_CLANG|CONFIG_LTO_CLANG_FULL)=' out/.config
 
           grep -qx 'CONFIG_MODULES=y' out/.config
           grep -qx 'CONFIG_BT=m' out/.config
@@ -121,7 +110,7 @@ jobs:
           grep -qx 'CONFIG_BT_HCIBTUSB_POLL_SYNC=y' out/.config
           grep -qx 'CONFIG_LTO_CLANG_FULL=y' out/.config
 
-      - name: Verify module kernel release
+      - name: Verify kernel release
         run: |
           KREL=$(make -s O=out ARCH=x86_64 LLVM=1 LOCALVERSION=+ kernelrelease)
           echo "Kernel release: $KREL"
@@ -137,25 +126,56 @@ jobs:
             -j2 M=drivers/bluetooth \
             KBUILD_MODPOST_WARN=1 modules
 
-      - name: Verify btusb module
+      - name: Collect compiled module
         run: |
-          test -s out/drivers/bluetooth/btusb.ko
+          echo "=== SEARCHING FOR BTUSB.KO ==="
+          find out drivers/bluetooth -type f -name btusb.ko -print
 
-          echo "=== MODULE ==="
-          ls -lh out/drivers/bluetooth/btusb.ko
+          MODULE=$(find out drivers/bluetooth -type f -name btusb.ko -print -quit)
 
-          echo "=== VERMAGIC ==="
-          modinfo -F vermagic out/drivers/bluetooth/btusb.ko
+          if [ -z "$MODULE" ]; then
+            echo "ERROR: btusb.ko was not produced"
+            exit 1
+          fi
 
-          echo "=== DEPENDENCIES ==="
-          modinfo -F depends out/drivers/bluetooth/btusb.ko
+          mkdir -p artifact
+          cp "$MODULE" artifact/btusb.ko
 
-          modinfo -F vermagic out/drivers/bluetooth/btusb.ko | grep -q '^6.18.21-zenith+ '
+          echo "=== SAVED MODULE ==="
+          ls -lh artifact/btusb.ko
 
-      - name: Upload btusb.ko
+      - name: Upload compiled module
         uses: actions/upload-artifact@v4
         with:
           name: btusb-6.18.21-zenith
-          path: out/drivers/bluetooth/btusb.ko
+          path: artifact/btusb.ko
           if-no-files-found: error
           retention-days: 7
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download compiled module
+        uses: actions/download-artifact@v4
+        with:
+          name: btusb-6.18.21-zenith
+          path: artifact
+
+      - name: Verify btusb module
+        run: |
+          test -s artifact/btusb.ko
+
+          echo "=== MODULE ==="
+          ls -lh artifact/btusb.ko
+
+          echo "=== VERMAGIC ==="
+          modinfo -F vermagic artifact/btusb.ko
+
+          echo "=== DEPENDENCIES ==="
+          modinfo -F depends artifact/btusb.ko
+
+          modinfo -F vermagic artifact/btusb.ko | grep -q '^6.18.21-zenith+ '
+
+          echo "=== VERIFICATION PASSED ==="
