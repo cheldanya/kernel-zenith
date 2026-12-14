@@ -34,14 +34,25 @@ jobs:
             /^@@ /!d
           }' /tmp/csr8510-fix.patch
 
-      - name: Show rejected patch fragments
+      - name: Apply patch and port disconnect cleanup
         run: |
           git apply --reject --whitespace=nowarn /tmp/csr8510-fix.patch || true
 
-          echo "=== REJECTED FRAGMENTS ==="
-          find drivers/bluetooth -name '*.rej' -print -exec cat {} \;
+          test -f drivers/bluetooth/btusb.c.rej
 
-          echo "=== APPLIED CHANGES ==="
+          sed -i '/^static void btusb_disconnect/,/^#ifdef CONFIG_PM/ {
+            /^[[:space:]]*hci_free_dev(hdev);$/i\
+              if (test_and_clear_bit(BTUSB_RESET, \&data->flags))\
+                  usb_autopm_put_interface_no_suspend(data->intf);\
+          }' drivers/bluetooth/btusb.c
+
+          echo "=== VERIFY MANUAL PORT ==="
+          grep -n -B 2 -A 3 'usb_autopm_put_interface_no_suspend(data->intf)' drivers/bluetooth/btusb.c
+
+          test "$(grep -c 'usb_autopm_put_interface_no_suspend(data->intf)' drivers/bluetooth/btusb.c)" -eq 1
+
+          rm drivers/bluetooth/btusb.c.rej
+
+          echo "=== CHECK PATCH FORMATTING ==="
+          git diff --check
           git diff --stat
-
-          echo "=== END ==="
