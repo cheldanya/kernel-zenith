@@ -27,40 +27,12 @@ jobs:
             https://raw.githubusercontent.com/hhsnake/csr8510-fix/main/patches/csr8510-fix-6.17.patch \
             -o /tmp/csr8510-fix.patch
 
-      - name: Remove redundant hunk
+      - name: Remove existing code hunk
         run: |
-          python3 - «'PY'
-          from pathlib import Path
-
-          p = Path("/tmp/csr8510-fix.patch")
-          lines = p.read_text().splitlines(keepends=True)
-          target = "@@ -1192,6 +1246,18 @@"
-
-          result = []
-          skipping = False
-          removed = False
-
-          for line in lines:
-              if not skipping and line.startswith(target):
-                  skipping = True
-                  removed = True
-                  continue
-
-              if skipping:
-                  if line.startswith("@@ ") or line.startswith("diff --git "):
-                      skipping = False
-                  else:
-                      continue
-
-              result.append(line)
-
-          if not removed:
-              raise SystemExit("Expected redundant hunk not found")
-
-          p.write_text("".join(result))
-          print("Redundant hunk removed")
-
-          PY
+          sed -i '/^@@ -1192,6 +1246,18 @@$/,/^@@ /{
+            /^@@ -1192,6 +1246,18 @@$/d
+            /^@@ /!d
+          }' /tmp/csr8510-fix.patch
 
       - name: Check patch compatibility
         run: |
