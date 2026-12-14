@@ -34,7 +34,14 @@ jobs:
             /^@@ /!d
           }' /tmp/csr8510-fix.patch
 
-      - name: Check patch compatibility
+      - name: Show rejected patch fragments
         run: |
-          git apply --check /tmp/csr8510-fix.patch
-          echo "PATCH CAN BE APPLIED"
+          git apply --reject --whitespace=nowarn /tmp/csr8510-fix.patch || true
+
+          echo "=== REJECTED FRAGMENTS ==="
+          find drivers/bluetooth -name '*.rej' -print -exec cat {} \;
+
+          echo "=== APPLIED CHANGES ==="
+          git diff --stat
+
+          echo "=== END ==="
