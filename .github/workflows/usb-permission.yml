@@ -54,8 +54,7 @@ jobs:
             -o compiled.zip \
             res/values/bools.xml
 
-          "$AAPT" link \
-            -o module/system/product/overlay/UsbNoPermission.apk \
+          "$AAPT" link --auto-add-overlay -o module/system/product/overlay/UsbNoPermission.apk \
             --manifest AndroidManifest.xml \
             -I "$ANDROID_HOME/platforms/android-35/android.jar" \
             --min-sdk-version 29 \
