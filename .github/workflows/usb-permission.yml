@@ -1,0 +1,71 @@
+
+name: Build USB Permission Bypass
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build Magisk module
+        run: |
+          mkdir -p res/values
+          mkdir -p module/system/product/overlay
+
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.android.overlay.usbpermission">
+              <overlay
+                  android:targetPackage="android"
+                  android:isStatic="true"
+                  android:priority="999" />
+              <application android:hasCode="false" />
+          </manifest>
+          EOF
+
+          cat > res/values/bools.xml <<'EOF'
+          <resources>
+              <bool name="config_disableUsbPermissionDialogs">true</bool>
+          </resources>
+          EOF
+
+          cat > module/module.prop <<'EOF'
+          id=usb_no_permission_dialogs
+          name=USB Permission Bypass
+          version=1.0
+          versionCode=1
+          author=Custom
+          description=Disable USB permission confirmation dialogs globally
+          EOF
+
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+
+          "$AAPT" compile \
+            -o compiled.zip \
+            res/values/bools.xml
+
+          "$AAPT" link \
+            -o module/system/product/overlay/UsbNoPermission.apk \
+            --manifest AndroidManifest.xml \
+            -I "$ANDROID_HOME/platforms/android-35/android.jar" \
+            --min-sdk-version 29 \
+            --target-sdk-version 34 \
+            -R compiled.zip
+
+          cd module
+          zip -qr ../USB-Permission-Bypass.zip .
+
+      - name: Upload Magisk module
+        uses: actions/upload-artifact@v4
+        with:
+          name: USB-Permission-Bypass
+          path: USB-Permission-Bypass.zip
+          
